@@ -1,0 +1,348 @@
+openapi: 3.0.3
+info:
+  title: OpenMal Assure API
+  version: 0.1.0
+  description: |
+    Bank readiness workbench API: control catalog, journey runs
+    (consent → data → revoke → deny), and evidence pack export.
+
+    Journey: B-J3 Assure proof. Does not replace nrahal Snapshot advice.
+  contact:
+    name: OpenMal
+    url: https://github.com/Open-Mal/assure
+servers:
+  - url: https://api.openmal.io/assure/v0
+  - url: https://sandbox.api.openmal.io/assure/v0
+tags:
+  - name: Controls
+  - name: Runs
+  - name: Evidence
+  - name: Health
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Liveness
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+
+  /controls:
+    get:
+      tags: [Controls]
+      operationId: listControls
+      summary: List versioned controls in the catalog
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: profile
+          in: query
+          schema:
+            type: string
+            enum: [AE_OPEN_FINANCE_v2.1, CA_FDX_DRAFT]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, effective]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Control"
+
+  /controls/{controlId}:
+    get:
+      tags: [Controls]
+      operationId: getControl
+      summary: Get a control definition
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: controlId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Control"
+
+  /runs:
+    post:
+      tags: [Runs]
+      operationId: createAssureRun
+      summary: Start an Assure journey run (grant → read → revoke → deny)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAssureRunRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssureRun"
+    get:
+      tags: [Runs]
+      operationId: listAssureRuns
+      summary: List Assure runs
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/AssureRunStatus"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AssureRun"
+
+  /runs/{runId}:
+    get:
+      tags: [Runs]
+      operationId: getAssureRun
+      summary: Get Assure run status and step results
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssureRun"
+
+  /runs/{runId}/evidence:
+    get:
+      tags: [Evidence]
+      operationId: getAssureEvidence
+      summary: Export evidence pack for a completed run
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, markdown]
+            default: json
+      responses:
+        "200":
+          description: Evidence pack
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvidencePack"
+            text/markdown:
+              schema:
+                type: string
+        "409":
+          description: Run not complete
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    RunId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    Control:
+      type: object
+      required: [id, title, profile, effectiveness]
+      properties:
+        id:
+          type: string
+          example: OF-CONSENT-REVOKE-001
+        title:
+          type: string
+        description:
+          type: string
+        profile:
+          type: string
+        effectiveness:
+          type: string
+          enum: [draft, effective]
+        sourceRefs:
+          type: array
+          items:
+            type: string
+          description: Law / standard / policy section ids
+        testSteps:
+          type: array
+          items:
+            type: string
+        expectedOutcome:
+          type: string
+    AssureRunStatus:
+      type: string
+      enum:
+        - Queued
+        - Running
+        - Passed
+        - Failed
+        - Cancelled
+    CreateAssureRunRequest:
+      type: object
+      required: [profile]
+      properties:
+        profile:
+          type: string
+          enum: [AE_OPEN_FINANCE_v2.1, CA_FDX_DRAFT]
+        controlIds:
+          type: array
+          items:
+            type: string
+          description: Defaults to consent→data→revoke pack when omitted
+        jurisdictionMode:
+          type: string
+          enum: [sandbox_stub, live_adapter]
+          default: sandbox_stub
+    AssureStepResult:
+      type: object
+      required: [name, status]
+      properties:
+        name:
+          type: string
+          enum:
+            - stage_consent
+            - authorize
+            - read_accounts
+            - read_balances
+            - read_transactions
+            - revoke
+            - deny_after_revoke
+        status:
+          type: string
+          enum: [passed, failed, skipped]
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        detail:
+          type: string
+        consentId:
+          type: string
+          format: uuid
+    AssureRun:
+      type: object
+      required: [id, status, profile, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/AssureRunStatus"
+        profile:
+          type: string
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssureStepResult"
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+    EvidencePack:
+      type: object
+      required: [runId, generatedAt, controls, timeline]
+      properties:
+        runId:
+          type: string
+          format: uuid
+        generatedAt:
+          type: string
+          format: date-time
+        profile:
+          type: string
+        controls:
+          type: array
+          items:
+            type: object
+            required: [controlId, result]
+            properties:
+              controlId:
+                type: string
+              result:
+                type: string
+                enum: [pass, fail]
+              notes:
+                type: string
+        timeline:
+          type: array
+          items:
+            type: object
+            properties:
+              at:
+                type: string
+                format: date-time
+              event:
+                type: string
+              consentId:
+                type: string
+              correlationId:
+                type: string
